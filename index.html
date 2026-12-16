@@ -280,7 +280,7 @@ nav button{display:inline-flex;align-items:center;gap:6px}.nic svg{width:18px;he
 
   <h2 style="margin-top:34px">So gehst du vor</h2>
   <div class="cards" style="margin-top:12px">
-   <div class="card" id="step1"><div class="n">SCHRITT 1</div><h3>Fotos auf den Computer holen</h3><p class="small muted">iPhone: per Kabel anschließen, dann am Mac die App „Fotos“ oder unter Windows die App „Fotos“ → Importieren. Android: per Kabel als Gerät öffnen und den Ordner DCIM kopieren. Tipp fürs iPhone: Einstellungen → Fotos → „Auf Mac/PC übertragen: Automatisch“, dann kommen JPGs statt HEIC.</p></div>
+   <div class="card" id="step1"><div class="n">SCHRITT 1</div><h3>Fotos auf den Computer holen</h3><p class="small muted">iPhone: per Kabel anschließen, dann am Mac die App „Fotos“ oder unter Windows die App „Fotos“ → Importieren. Android: per Kabel als Gerät öffnen und den Ordner DCIM kopieren. iPhone-Fotos im HEIC-Format kann die Fotokiste direkt lesen.</p></div>
    <div class="card"><div class="n">SCHRITT 2</div><h3>Ein Jahr sortieren</h3><p class="small muted">Ordner wählen, Jahr anklicken. Die Fotokiste findet Doppelte, Screenshots, Belege, unscharfe und fast gleiche Fotos und schlägt die Keeper vor. Du prüfst und entscheidest.</p></div>
    <div class="card"><div class="n">SCHRITT 3</div><h3>In Ordner kopieren</h3><p class="small muted">Deine Auswahl wird als Kopie in Jahres-, Monats- und Reise-Ordner gelegt. Die Originale bleiben genau da, wo sie sind.</p></div>
    <div class="card"><div class="n">SCHRITT 4</div><h3>Etwas daraus machen</h3><p class="small muted">Looks anwenden, ein Fotobuch gestalten, Story-Prints schreiben oder aus deinen Videos einen kleinen Film schneiden. Alles wird druckfertig gespeichert.</p></div>
@@ -333,6 +333,7 @@ nav button{display:inline-flex;align-items:center;gap:6px}.nic svg{width:18px;he
    <label class="chk"><input type="checkbox" id="ex-trips" checked> Reisen in eigene Ordner legen</label>
    <label class="chk"><input type="checkbox" id="ex-rename" checked> Dateinamen mit Datum beginnen lassen (z. B. 2023-01-04_13-45-10_IMG_6630.jpg)</label>
    <label class="chk"><input type="checkbox" id="ex-videos" checked> Videos in einen Ordner „Videos“ kopieren</label>
+   <label class="chk"><input type="checkbox" id="ex-chats" checked> Bilder aus WhatsApp, Signal &amp; Co. in einen eigenen Ordner „Aus Chats“ legen</label>
    <label class="chk"><input type="checkbox" id="ex-rejected"> Aussortiertes zusätzlich in „_Aussortiert“ kopieren (zum späteren Nachschauen)</label>
    <div class="row" style="margin-top:12px"><button class="btn primary big" id="ex-run">Auswahl kopieren</button><button class="btn" id="so-again">Anderes Jahr sortieren</button></div>
   </div>
@@ -477,6 +478,7 @@ nav button{display:inline-flex;align-items:center;gap:6px}.nic svg{width:18px;he
 </main>
 <div id="toast"></div>
 <script>
+window.FK_HEIF_SRC='libheif-bundle.js';
 'use strict';
 /* ================= Grundlagen ================= */
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
@@ -532,6 +534,12 @@ function parseTiff(v,t){
   if(la!=null&&lo!=null&&(la||lo))res.gps={lat:laR==='S'?-la:la,lon:loR==='W'?-lo:lo}}
  return res}
 function exifDate(s){const m=s&&s.match(/^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);if(!m||m[1]==='0000')return null;const d=new Date(+m[1],m[2]-1,+m[3],+m[4],+m[5],+m[6]);return isNaN(d)?null:d}
+function chatSource(p){const n=p.split('/').pop();
+ if(/^IMG-\d{8}-WA\d+|^VID-\d{8}-WA\d+|WhatsApp (Image|Video|Bild)|^PTT-\d{8}-WA|-WA\d{4}\./i.test(n)||/(^|\/)WhatsApp( Images| Video| Bilder)?\//i.test(p))return'WhatsApp';
+ if(/^signal-\d{4}-\d{2}-\d{2}/i.test(n)||/(^|\/)Signal\//i.test(p))return'Signal';
+ if(/^photo_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}/i.test(n)||/(^|\/)Telegram( Images)?\//i.test(p))return'Telegram';
+ if(/(^|\/)Threema\//i.test(p)||/^threema-\d{8}/i.test(n))return'Threema';
+ return null}
 function nameDate(n){const m=n.match(/(19[89]\d|20[0-4]\d)[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])(?:[-_ T.]?([01]\d|2[0-3])[-_.:]?([0-5]\d)[-_.:]?([0-5]\d))?/);if(!m)return null;return new Date(+m[1],m[2]-1,+m[3],+(m[4]||12),+(m[5]||0),+(m[6]||0))}
 async function mp4Date(file){
  try{const parts=[file.slice(0,524288),file.slice(Math.max(0,file.size-2097152))];
@@ -543,13 +551,43 @@ function makeItem({name,rel,getFile}){return{id:S.nextId++,name,rel:rel||name,ge
 async function readMeta(item){
  const f=await item.getFile();item.size=f.size;item.lastMod=f.lastModified;item.isHeic=HEIC_RE.test(item.name);
  let d=null;
- if(item.type==='image'){if(/\.jpe?g$/i.test(item.name)){item.exif=await readExif(f);if(item.exif){d=exifDate(item.exif.dateOriginal)||exifDate(item.exif.dateDigit)||exifDate(item.exif.dateTime);item.gps=item.exif.gps}}
+ if(item.type==='image'){const isJ=/\.jpe?g$/i.test(item.name);if(isJ||item.isHeic){item.exif=isJ?await readExif(f):await readExifHeic(f);if(item.exif){d=exifDate(item.exif.dateOriginal)||exifDate(item.exif.dateDigit)||exifDate(item.exif.dateTime);item.gps=item.exif.gps}}
+  item.chat=chatSource(item.rel||item.name);
   item.isShot=/screen ?shot|bildschirmfoto|screenshot|scrnsht|bildschirmaufnahme/i.test(item.name)||(/\.png$/i.test(item.name)&&!(item.exif&&item.exif.make))}
  else d=await mp4Date(f);
  if(!d)d=nameDate(item.name);
  if(d){item.date=d;item.dateSure=true}else{item.date=new Date(f.lastModified);item.dateSure=false}
  item.t=item.date.getTime();
 }
+
+/* ================= HEIC (iPhone-Fotos) ================= */
+async function readExifHeic(file){
+ try{const big=file.size>1048576,parts=big?[[0,524288],[file.size-524288,file.size],[0,file.size]]:[[0,file.size]];
+  for(const[a,b]of parts){const buf=await file.slice(a,b).arrayBuffer(),u=new Uint8Array(buf);
+   for(let i=0;i<u.length-12;i++){if(u[i]===0x45&&u[i+1]===0x78&&u[i+2]===0x69&&u[i+3]===0x66&&u[i+4]===0&&u[i+5]===0&&((u[i+6]===0x4D&&u[i+7]===0x4D)||(u[i+6]===0x49&&u[i+7]===0x49)))return parseTiff(new DataView(buf),i+6)}}
+ }catch(e){}return null}
+const HEIF_SRCS=[window.FK_HEIF_SRC,'https://cdn.jsdelivr.net/npm/libheif-js@1.23.7/libheif-wasm/libheif-bundle.js'].filter(Boolean);
+function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>{s.remove();rej(new Error('Der HEIC-Leser konnte nicht geladen werden.'))};document.head.append(s)})}
+let heifP=null;
+function loadHeif(){if(heifP)return heifP;
+ heifP=(async()=>{if(!window.libheif){const emb=document.getElementById('heic-lib');
+   const srcs=emb?[URL.createObjectURL(new Blob([emb.textContent],{type:'text/javascript'}))]:HEIF_SRCS;let err;
+   for(const src of srcs){try{await loadScript(src);err=null;break}catch(e){err=e}}
+   if(err){toast('HEIC-Fotos können gerade nicht gelesen werden: Der HEIC-Leser ließ sich nicht laden.',6000);throw err}}
+  const L=window.libheif;return typeof L==='function'?await L():L})();
+ heifP.catch(()=>{heifP=null});return heifP}
+async function decodeHeic(file){
+ const L=await loadHeif(),dec=new L.HeifDecoder(),data=dec.decode(new Uint8Array(await file.arrayBuffer()));
+ if(!data||!data.length)throw new Error('HEIC-Datei ohne Bild');
+ const img=data[0],w=img.get_width(),h=img.get_height(),c=canvas(w,h),x=c.getContext('2d'),id=x.createImageData(w,h);
+ await new Promise((r,j)=>img.display(id,d=>d?r():j(new Error('HEIC konnte nicht entschlüsselt werden'))));
+ x.putImageData(id,0,0);try{data.forEach(d=>d.free&&d.free())}catch(e){}return c}
+/* Öffnet ein Bild; HEIC über den eingebauten Leser, falls der Browser es nicht selbst kann */
+async function openImage(file,name,opts){
+ try{return opts?await createImageBitmap(file,opts):await createImageBitmap(file)}
+ catch(e){if(!HEIC_RE.test(name||'')&&!/heic|heif/i.test(file.type||''))throw e;
+  const c=await decodeHeic(file);if(!opts||!opts.resizeWidth)return c;
+  const s=Math.min(1,opts.resizeWidth/c.width);const r=canvas(c.width*s,c.height*s);r.getContext('2d').drawImage(c,0,0,r.width,r.height);return r}}
 
 /* ================= Bildanalyse ================= */
 function dhash(d){let a=0,b=0,bit=0;for(let y=0;y<8;y++)for(let x=0;x<8;x++){const i=(y*9+x)*4,j=i+4;const l1=d[i]*.299+d[i+1]*.587+d[i+2]*.114,l2=d[j]*.299+d[j+1]*.587+d[j+2]*.114;if(l1>l2){if(bit<32)a|=1<<bit;else b|=1<<(bit-32)}bit++}return[a>>>0,b>>>0]}
@@ -570,10 +608,10 @@ function imageStats(img){
  return{lap,mean,std,sat,auto,score,isDoc:whiteF>.45&&sat<.1&&lap>150}}
 async function analyseImage(item){
  const f=await item.getFile();let bmp;
- try{bmp=await createImageBitmap(f,{resizeWidth:360,resizeQuality:'medium'})}catch(e){try{bmp=await createImageBitmap(f)}catch(e2){item.unreadable=true;return}}
+ try{bmp=await openImage(f,item.name,{resizeWidth:360,resizeQuality:'medium'})}catch(e){try{bmp=await openImage(f,item.name)}catch(e2){console.warn(e2);item.unreadable=true;return}}
  item.ar=bmp.width/bmp.height;
  const tw=Math.min(360,bmp.width),th=Math.max(1,Math.round(tw/item.ar));
- const c=canvas(tw,th),x=c.getContext('2d',{willReadFrequently:true});x.imageSmoothingQuality='high';x.drawImage(bmp,0,0,tw,th);bmp.close();
+ const c=canvas(tw,th),x=c.getContext('2d',{willReadFrequently:true});x.imageSmoothingQuality='high';x.drawImage(bmp,0,0,tw,th);bmp.close&&bmp.close();
  const hc=canvas(9,8),hx=hc.getContext('2d',{willReadFrequently:true});hx.imageSmoothingQuality='high';hx.drawImage(c,0,0,9,8);
  item.hash=dhash(hx.getImageData(0,0,9,8).data);
  Object.assign(item,imageStats(x.getImageData(0,0,tw,th)));
@@ -619,10 +657,12 @@ function applyEdit(img,p,auto){
  return img}
 /* Foto in gewünschter Größe laden, Bearbeitung anwenden */
 async function renderItem(item,maxDim,edit){
- const f=await item.getFile();const bmp=await createImageBitmap(f);
+ let bmp;
+ if(item.isHeic&&maxDim&&maxDim<=1600){if(!item.heicPrev){const full=await openImage(await item.getFile(),item.name);const s=Math.min(1,1600/Math.max(full.width,full.height));const pc=canvas(full.width*s,full.height*s);pc.getContext('2d').drawImage(full,0,0,pc.width,pc.height);full.close&&full.close();item.heicPrev=await canvasBlob(pc,'image/jpeg',.9)}bmp=await createImageBitmap(item.heicPrev)}
+ else bmp=await openImage(await item.getFile(),item.name);
  let w=bmp.width,h=bmp.height;if(maxDim&&Math.max(w,h)>maxDim){const s=maxDim/Math.max(w,h);w=Math.round(w*s);h=Math.round(h*s)}
  if(w*h>MAX_AREA){const s=Math.sqrt(MAX_AREA/(w*h));w=Math.floor(w*s);h=Math.floor(h*s)}
- const c=canvas(w,h),x=c.getContext('2d',{willReadFrequently:true});x.imageSmoothingQuality='high';x.drawImage(bmp,0,0,w,h);bmp.close();
+ const c=canvas(w,h),x=c.getContext('2d',{willReadFrequently:true});x.imageSmoothingQuality='high';x.drawImage(bmp,0,0,w,h);bmp.close&&bmp.close();
  const p=edit===undefined?item.edit:edit;
  if(!isNeutral(p)){const id=x.getImageData(0,0,w,h);applyEdit(id,p,item.auto);x.putImageData(id,0,0)}
  return c}
@@ -640,14 +680,14 @@ const Lib={
  videos(){const a=S.items.filter(i=>i.type==='video'&&i.analysed&&!i.unreadable&&i.keep&&S.analysed.has(i));return a.concat(S.ownVideos.filter(i=>i.analysed&&!i.unreadable)).sort((x,y)=>x.t-y.t)},
  byId(id){return S.items.find(i=>i.id===id)||S.ownImages.find(i=>i.id===id)||S.ownVideos.find(i=>i.id===id)},
  async addOwn(kind){
-  const files=await pickFiles({accept:kind==='video'?'video/*':'image/*'});if(!files||!files.length)return 0;
+  const files=await pickFiles({accept:kind==='video'?'video/*':'image/*,.heic,.heif'});if(!files||!files.length)return 0;
   const items=files.filter(f=>(kind==='video'?VID_RE:IMG_RE).test(f.name)).map(f=>makeItem({name:f.name,getFile:async()=>f}));
   const ctl=Progress.show(kind==='video'?'Videos werden vorbereitet':'Fotos werden vorbereitet');
   await pool(items,kind==='video'?2:3,async it=>{await readMeta(it);it.own=true;it.keep=true;if(kind==='video')await analyseVideo(it);else await analyseImage(it)},(d,t)=>Progress.set(d,t),ctl);
   Progress.hide();
   const ok=items.filter(i=>i.analysed&&!i.unreadable);
   (kind==='video'?S.ownVideos:S.ownImages).push(...ok);
-  if(ok.length<items.length)toast(`${items.length-ok.length} Datei(en) konnten nicht gelesen werden (z. B. HEIC in Chrome).`);
+  if(ok.length<items.length)toast(`${items.length-ok.length} Datei(en) konnten nicht gelesen werden.`);
   return ok.length},
  yearOptions(sel,list,withAll=true){const ys=[...new Set(list.map(i=>i.date.getFullYear()))].sort();const cur=sel.value;sel.innerHTML=(withAll?'<option value="">Alle Jahre</option>':'')+ys.map(y=>`<option>${y}</option>`).join('');if([...sel.options].some(o=>o.value===cur))sel.value=cur}
 };
@@ -718,7 +758,7 @@ const Sort={entries:[],strength:'mittel',tab:'keep',selYears:new Set(),current:[
  },
  async pickSource(){
   let entries=[];
-  if(IS_IOS||IS_TOUCH&&!window.showDirectoryPicker){const files=await pickFiles({accept:'image/*,video/*'});if(!files||!files.length)return;entries=files.map(f=>({name:f.name,rel:f.name,getFile:async()=>f}));S.sourceName=`${files.length} aus der Mediathek`}
+  if(IS_IOS||IS_TOUCH&&!window.showDirectoryPicker){const files=await pickFiles({accept:'image/*,video/*,.heic,.heif'});if(!files||!files.length)return;entries=files.map(f=>({name:f.name,rel:f.name,getFile:async()=>f}));S.sourceName=`${files.length} aus der Mediathek`}
   else if(Out.supported){let dir;try{dir=await showDirectoryPicker({id:'fotokiste-quelle',mode:'read',startIn:'pictures'})}catch(e){return}
    const ctl=Progress.show('Ordner wird durchsucht');let n=0;
    const walk=async(d,pre)=>{for await(const[name,h]of d.entries()){if(ctl.cancel)return;if(name.startsWith('.')||/^(\$RECYCLE\.BIN|@eaDir|System Volume Information)$/i.test(name))continue;
@@ -773,7 +813,7 @@ const Sort={entries:[],strength:'mittel',tab:'keep',selYears:new Set(),current:[
   const sorted=ok.slice().sort((a,b)=>a.t-b.t),n=sorted.length;
   for(let a=0;a<n;a++){const A=sorted[a];if(A.flags.has('doppelt'))continue;
    for(let b=a+1;b<n;b++){const B=sorted[b];if(n>3000&&B.t-A.t>3*864e5)break;if(B.flags.has('doppelt'))continue;
-    if(ham(A.hash,B.hash)<=3&&Math.abs(A.ar-B.ar)<.03){const lo=Math.abs(A.score-B.score)>.03?(A.score<B.score?A:B):(B.size>=A.size?A:B);lo.flags.add('doppelt');if(lo===A)break}}}
+    if(ham(A.hash,B.hash)<=3&&Math.abs(A.ar-B.ar)<.03){const lo=(!A.chat!==!B.chat)?(A.chat?A:B):Math.abs(A.score-B.score)>.03?(A.score<B.score?A:B):(B.size>=A.size?A:B);lo.flags.add('doppelt');if(lo===A)break}}}
   const groups=[];let cur=null,last=null;
   for(const i of sorted){if(i.flags.has('doppelt')||i.flags.has('screenshot')||i.flags.has('beleg'))continue;
    if(last&&i.t-last.t<=120000&&(ham(i.hash,last.hash)<=14||ham(i.hash,cur[0].hash)<=14))cur.push(i);else{cur=[i];groups.push(cur)}last=i}
@@ -803,6 +843,7 @@ const Sort={entries:[],strength:'mittel',tab:'keep',selYears:new Set(),current:[
    ['screens','Screenshots & Belege',im.filter(i=>i.flags.has('screenshot')||i.flags.has('beleg')),'Screenshots, Quittungen und abfotografierte Dokumente.'],
    ['unscharf','Unscharf',f('unscharf'),'Verwackelte oder unscharfe Fotos. Prüf kurz, ob ein Lieblingsfoto dabei ist.'],
    ['videos','Videos',c.filter(i=>i.type==='video'),'Videos werden nicht aussortiert, sondern nur gesammelt. Die kurzen Clips von Live Photos (gleicher Name wie ein Foto) sind abgewählt. Klick ändert die Auswahl.'],
+   ['chats','Aus Chats',c.filter(i=>i.type==='image'&&i.chat),'Bilder aus WhatsApp, Signal, Telegram und Threema, erkannt am Dateinamen oder Ordner. Das Datum stammt aus dem Dateinamen. Doppelte von deinen eigenen Fotos sind schon aussortiert.'],
    ['nodate','Ohne Datum',c.filter(i=>!i.dateSure),'Bei diesen Dateien fehlt das Aufnahmedatum. Sie kommen in den Ordner „Ohne Datum“.']]},
  updateTiles(list){for(const i of list){const el=$(`#so-grid .tile[data-id="${i.id}"]`);if(el){el.classList.toggle('is-keep',i.keep);el.classList.toggle('out',!i.keep)}}},
  memKey(i){return'fk:'+i.rel+'|'+i.size},
@@ -827,7 +868,7 @@ const Sort={entries:[],strength:'mittel',tab:'keep',selYears:new Set(),current:[
   const tabs=this.tabs();
   $('#so-tabs').innerHTML=tabs.map(([k,l,a])=>`<button data-t="${k}" class="${k===this.tab?'on':''}">${l}<span>${a.length}</span></button>`).join('');
   $$('#so-tabs button').forEach(b=>b.onclick=()=>{this.tab=b.dataset.t;this.limit=600;this.render(false)})},
- tile(i){const lbl=i.type==='video'?`${i.live?'Live Photo':'Video'}${i.duration?' · '+Math.round(i.duration)+' s':''}`:[...i.flags].map(f=>FLAG_LABEL[f]).join(', ');
+ tile(i){const lbl=i.type==='video'?`${i.live?'Live Photo':'Video'}${i.duration?' · '+Math.round(i.duration)+' s':''}`:([...i.flags].map(f=>FLAG_LABEL[f]).join(', ')||(i.chat||''));
   return`<div class="tile ${i.keep?'is-keep':'out'}" data-id="${i.id}">${i.thumb?`<img loading="lazy" src="${i.thumb}" alt="">`:''}${i.groupBest&&this.tab==='groups'?'<span class="best">Vorschlag</span>':''}<span class="ck">✓</span><span class="zm" title="Groß ansehen">⤢</span>${lbl?`<span class="bd ${i.type==='video'?'v':''}">${esc(lbl)}</span>`:''}</div>`},
  renderGrid(list){
   if(!list)list=this.tabs().find(x=>x[0]===this.tab)[2];
@@ -854,11 +895,11 @@ const Sort={entries:[],strength:'mittel',tab:'keep',selYears:new Set(),current:[
   document.addEventListener('keydown',key);draw()},
  async exportSel(){
   if(!await Out.ready())return;
-  const o={month:$('#ex-month').checked,trips:$('#ex-trips').checked,rename:$('#ex-rename').checked,videos:$('#ex-videos').checked,rej:$('#ex-rejected').checked};
+  const o={chats:$('#ex-chats').checked,month:$('#ex-month').checked,trips:$('#ex-trips').checked,rename:$('#ex-rename').checked,videos:$('#ex-videos').checked,rej:$('#ex-rejected').checked};
   const jobs=[];
   for(const i of this.current){const name=o.rename&&i.dateSure?`${stamp(i.date)}_${i.name}`:i.name;const y=String(i.date.getFullYear());
    if(i.type==='video'){if(i.keep&&o.videos)jobs.push([i,i.dateSure?[y,'Videos',name]:['Ohne Datum','Videos',name]]);continue}
-   if(i.keep){if(!i.dateSure)jobs.push([i,['Ohne Datum',name]]);else if(o.trips&&i.trip)jobs.push([i,[y,'Reisen',i.trip.name,name]]);else jobs.push([i,o.month?[y,`${pad(i.date.getMonth()+1)} ${MONTHS[i.date.getMonth()]}`,name]:[y,name]])}
+   if(i.keep){if(!i.dateSure)jobs.push([i,['Ohne Datum',name]]);else if(o.chats&&i.chat)jobs.push([i,[y,'Aus Chats',i.chat,name]]);else if(o.trips&&i.trip)jobs.push([i,[y,'Reisen',i.trip.name,name]]);else jobs.push([i,o.month?[y,`${pad(i.date.getMonth()+1)} ${MONTHS[i.date.getMonth()]}`,name]:[y,name]])}
    else if(o.rej){const why=FLAG_LABEL[[...i.flags][0]]||'Abgewählt';jobs.push([i,[i.dateSure?y:'Ohne Datum','_Aussortiert',why,name]])}}
   if(!jobs.length){toast('Es ist nichts ausgewählt.');return}
   const bytes=jobs.reduce((a,[i])=>a+(i.size||0),0);

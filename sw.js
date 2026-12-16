@@ -1,6 +1,6 @@
 /* Fotokiste: hält die App offline verfügbar. Deine Fotos werden hier NICHT gespeichert. */
-const VERSION = 'fotokiste-v1';
-const FILES = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './maskable-512.png'];
+const VERSION = 'fotokiste-v2';
+const FILES = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './maskable-512.png', './libheif-bundle.js'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
 });
