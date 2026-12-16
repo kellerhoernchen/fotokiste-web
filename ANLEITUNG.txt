@@ -1,0 +1,32 @@
+FOTOKISTE ALS APP INSTALLIEREN – EINMALIG EINRICHTEN
+====================================================
+
+1. Auf github.com oben rechts auf  +  → New repository
+   Name: fotokiste-web
+   WICHTIG: "Public" wählen (GitHub Pages ist im kostenlosen Tarif nur für öffentliche Repositorys).
+   → Create repository
+
+2. Auf "uploading an existing file" klicken und ALLE Dateien aus diesem Ordner
+   hineinziehen (index.html, manifest.webmanifest, sw.js und die vier .png-Dateien).
+   Die Datei ANLEITUNG.txt brauchst du nicht hochzuladen.
+   → Commit changes
+
+3. Im Repository oben auf "Settings" → links "Pages"
+   Bei "Source": "Deploy from a branch"
+   Bei "Branch": main  und  / (root)  → Save
+
+4. Nach 1–2 Minuten ist die Fotokiste erreichbar unter:
+   https://kellerhoernchen.github.io/fotokiste-web/
+
+INSTALLIEREN
+- iPhone/iPad: Adresse in Safari öffnen → Teilen-Symbol → "Zum Home-Bildschirm"
+- PC/Mac (Chrome oder Edge): Adresse öffnen → oben "Als App installieren" anklicken
+  (oder das Installieren-Symbol rechts in der Adressleiste)
+
+Die App läuft danach auch ohne Internet. Deine Fotos bleiben immer auf deinem Gerät,
+sie werden nirgendwohin hochgeladen. Öffentlich ist nur der Programmcode der App.
+
+UPDATES
+Wenn ich dir eine neue index.html schicke: im Repository fotokiste-web auf
+Add file → Upload files, Datei hineinziehen, Commit changes. Fertig.
+Achte darauf, dass sie genau "index.html" heißt (nicht "index (1).html").
