@@ -299,6 +299,7 @@ nav button{display:inline-flex;align-items:center;gap:6px}.nic svg{width:18px;he
   <h2>Wo liegen deine Fotos?</h2>
   <p class="muted">Wähle den Ordner mit deinen Fotos, zum Beispiel den Import vom Handy. Unterordner werden mit durchsucht. Die Fotokiste liest nur, sie verschiebt und löscht nichts.</p>
   <div class="row"><button class="btn primary big" id="so-pick-btn">Fotoordner wählen</button><span class="muted small" id="so-src-name"></span></div>
+  <div id="so-lib" style="margin-top:12px"></div>
  </div>
 
  <div class="panel" id="so-years" hidden>
@@ -502,6 +503,7 @@ function toast(msg,ms=3800){const t=$('#toast');t.textContent=msg;t.classList.ad
 function canvas(w,h){const c=document.createElement('canvas');c.width=Math.max(1,Math.round(w));c.height=Math.max(1,Math.round(h));return c}
 function canvasBlob(c,type='image/jpeg',q=.92){return new Promise((res,rej)=>c.toBlob(b=>b?res(b):rej(new Error('Bild konnte nicht erstellt werden')),type,q))}
 async function pool(list,n,fn,onProgress,ctl){let i=0,done=0;const w=Array.from({length:Math.min(n,list.length)},async()=>{while(i<list.length){if(ctl&&ctl.cancel)return;const idx=i++;try{await fn(list[idx],idx)}catch(e){console.warn(e)}done++;onProgress&&onProgress(done,list.length)}});await Promise.all(w)}
+function itemsAll(){return S.items.concat(S.ownImages,S.ownVideos)}
 function pickFiles({dir=false,accept='',multiple=true}={}){return new Promise(res=>{const i=document.createElement('input');i.type='file';if(dir)i.webkitdirectory=true;i.multiple=multiple;if(accept)i.accept=accept;i.style.display='none';document.body.append(i);i.onchange=()=>{res([...i.files]);i.remove()};i.addEventListener('cancel',()=>{res(null);i.remove()});i.click()})}
 function mimeOf(n){const e=(n.split('.').pop()||'').toLowerCase();return({jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',pdf:'application/pdf',mp4:'video/mp4',webm:'video/webm',zip:'application/zip'})[e]||'application/octet-stream'}
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),120000)}
@@ -547,9 +549,10 @@ async function mp4Date(file){
  }catch(e){}return null}
 
 /* ================= Medien-Einträge ================= */
+function fkey(rel,size){return (rel||'')+'|'+size}
 function makeItem({name,rel,getFile}){return{id:S.nextId++,name,rel:rel||name,getFile,type:VID_RE.test(name)?'video':'image',date:null,dateSure:false,flags:new Set(),keep:false,manual:null,edit:null,story:null}}
 async function readMeta(item){
- const f=await item.getFile();item.size=f.size;item.lastMod=f.lastModified;item.isHeic=HEIC_RE.test(item.name);
+ const f=await item.getFile();item.size=f.size;item.lastMod=f.lastModified;item.key=fkey(item.rel,f.size);item.isHeic=HEIC_RE.test(item.name);
  let d=null;
  if(item.type==='image'){const isJ=/\.jpe?g$/i.test(item.name);if(isJ||item.isHeic){item.exif=isJ?await readExif(f):await readExifHeic(f);if(item.exif){d=exifDate(item.exif.dateOriginal)||exifDate(item.exif.dateDigit)||exifDate(item.exif.dateTime);item.gps=item.exif.gps}}
   item.chat=chatSource(item.rel||item.name);
@@ -616,7 +619,7 @@ async function analyseImage(item){
  item.hash=dhash(hx.getImageData(0,0,9,8).data);
  Object.assign(item,imageStats(x.getImageData(0,0,tw,th)));
  if(item.thumb)URL.revokeObjectURL(item.thumb);
- item.thumb=URL.createObjectURL(await canvasBlob(c,'image/jpeg',.8));
+ item.thumbBlob=await canvasBlob(c,'image/jpeg',.8);item.thumb=URL.createObjectURL(item.thumbBlob);
  item.analysed=true;
 }
 
@@ -627,7 +630,7 @@ function loadVideo(url){return new Promise((res,rej)=>{const v=document.createEl
 async function analyseVideo(item){
  try{const v=await loadVideo(await videoURL(item));item.duration=isFinite(v.duration)?v.duration:0;item.vw=v.videoWidth;item.vh=v.videoHeight;item.ar=item.vw/item.vh||16/9;
   await seek(v,Math.min(1,item.duration/3));const tw=320,c=canvas(tw,tw/item.ar);c.getContext('2d').drawImage(v,0,0,c.width,c.height);
-  item.thumb=URL.createObjectURL(await canvasBlob(c,'image/jpeg',.78));v.removeAttribute('src');v.load();item.analysed=true}
+  item.thumbBlob=await canvasBlob(c,'image/jpeg',.78);item.thumb=URL.createObjectURL(item.thumbBlob);v.removeAttribute('src');v.load();item.analysed=true}
  catch(e){item.unreadable=true}}
 
 /* ================= Bearbeitung (Looks) ================= */
@@ -687,6 +690,7 @@ const Lib={
   Progress.hide();
   const ok=items.filter(i=>i.analysed&&!i.unreadable);
   (kind==='video'?S.ownVideos:S.ownImages).push(...ok);
+  await libAdd(ok,kind==='video'?'own-video':'own-image');saveSession();
   if(ok.length<items.length)toast(`${items.length-ok.length} Datei(en) konnten nicht gelesen werden.`);
   return ok.length},
  yearOptions(sel,list,withAll=true){const ys=[...new Set(list.map(i=>i.date.getFullYear()))].sort();const cur=sel.value;sel.innerHTML=(withAll?'<option value="">Alle Jahre</option>':'')+ys.map(y=>`<option>${y}</option>`).join('');if([...sel.options].some(o=>o.value===cur))sel.value=cur}
@@ -715,8 +719,9 @@ const Out={handle:null,zip:null,cap:null,supported:!!window.showDirectoryPicker&
   document.body.append(m);m.onclick=async e=>{const b=e.target.closest('[data-r]');if(!b)return;m.remove();if(b.dataset.r==='0'){res('declined');return}
    try{await navigator.share({files:[f]});res('ok')}catch(err){if(err&&err.name==='AbortError')res('declined');else{download(f,f.name);res('ok')}}}})},
  async choose(){if(!this.supported){toast('Dieser Browser kann nicht direkt in Ordner speichern. Ergebnisse kommen als Download (ZIP).',5000);this.pill();return true}
-  try{this.handle=await showDirectoryPicker({id:'fotokiste-ziel',mode:'readwrite',startIn:'pictures'});this.pill();toast('Gespeichert wird in: '+this.handle.name);return true}catch(e){return false}},
- async ready(){if(this.handle||!this.supported)return true;toast('Wähle zuerst, wo die Fotokiste speichern soll. Am besten einen neuen, leeren Ordner.',5000);return this.choose()},
+  try{this.handle=await showDirectoryPicker({id:'fotokiste-ziel',mode:'readwrite',startIn:'pictures'});this.saved=this.handle;Store.put('state',this.handle,'outHandle');this.pill();toast('Gespeichert wird in: '+this.handle.name);return true}catch(e){return false}},
+ async ready(){if(this.handle||!this.supported)return true;
+  if(this.saved){try{if(await this.saved.requestPermission({mode:'readwrite'})==='granted'){this.handle=this.saved;this.pill();return true}}catch(e){}}toast('Wähle zuerst, wo die Fotokiste speichern soll. Am besten einen neuen, leeren Ordner.',5000);return this.choose()},
  pill(){const p=$('#target-pill');p.innerHTML=this.handle?`Speichert in: <b>${esc(this.handle.name)}</b>`:this.supported?'Speicherort wählen':IS_IOS?'Speichert über <b>Teilen</b>':'Speichert als <b>Download</b>'},
  async write(parts,blob,{skipSame=false}={}){
   if(this.handle){let d=this.handle;for(const p of parts.slice(0,-1))d=await d.getDirectoryHandle(sanitize(p),{create:true});
@@ -744,7 +749,7 @@ const Sort={entries:[],strength:'mittel',tab:'keep',selYears:new Set(),current:[
   $('#so-pick-btn').onclick=()=>this.pickSource();
   $('#so-run').onclick=()=>this.run();
   $('#so-again').onclick=()=>{$('#so-review').hidden=true;$('#so-years').hidden=false;$('#so-years').scrollIntoView({behavior:'smooth'})};
-  $$('#so-strength .chip').forEach(b=>b.onclick=()=>{$$('#so-strength .chip').forEach(x=>x.classList.toggle('on',x===b));this.strength=b.dataset.s;if(this.current.length){this.classify();this.render()}});
+  $$('#so-strength .chip').forEach(b=>b.onclick=()=>{$$('#so-strength .chip').forEach(x=>x.classList.toggle('on',x===b));this.strength=b.dataset.s;saveSession();if(this.current.length){this.classify();this.render()}});
   $('#ex-run').onclick=()=>this.exportSel();
   const g=$('#so-grid');
   $('#so-tab-hint').addEventListener('click',e=>{const b=e.target.closest('[data-all]');if(!b)return;const keep=b.dataset.all==='1';const list=this.tabs().find(x=>x[0]===this.tab)[2];list.forEach(i=>{i.manual=keep;i.keep=keep});this.remember(list);this.updateTiles(list);this.renderHead();toast(`${list.length} ${keep?'behalten':'aussortiert'}.`)});
@@ -757,21 +762,32 @@ const Sort={entries:[],strength:'mittel',tab:'keep',selYears:new Set(),current:[
   g.addEventListener('dblclick',e=>{const t=e.target.closest('.tile');if(t)this.lightbox(+t.dataset.id)});
  },
  async pickSource(){
-  let entries=[];
-  if(IS_IOS||IS_TOUCH&&!window.showDirectoryPicker){const files=await pickFiles({accept:'image/*,video/*,.heic,.heif'});if(!files||!files.length)return;entries=files.map(f=>({name:f.name,rel:f.name,getFile:async()=>f}));S.sourceName=`${files.length} aus der Mediathek`}
-  else if(Out.supported){let dir;try{dir=await showDirectoryPicker({id:'fotokiste-quelle',mode:'read',startIn:'pictures'})}catch(e){return}
-   const ctl=Progress.show('Ordner wird durchsucht');let n=0;
-   const walk=async(d,pre)=>{for await(const[name,h]of d.entries()){if(ctl.cancel)return;if(name.startsWith('.')||/^(\$RECYCLE\.BIN|@eaDir|System Volume Information)$/i.test(name))continue;
-     if(h.kind==='directory')await walk(h,pre+name+'/');else if(IMG_RE.test(name)||VID_RE.test(name)){entries.push({name,rel:pre+name,getFile:()=>h.getFile()});if(++n%200===0)Progress.set(0,1,`${n} Dateien gefunden …`)}}};
-   await walk(dir,'');S.sourceName=dir.name;Progress.hide();if(ctl.cancel)return}
-  else{const files=await pickFiles({dir:true});if(!files)return;entries=files.filter(f=>IMG_RE.test(f.name)||VID_RE.test(f.name)).map(f=>({name:f.name,rel:f.webkitRelativePath||f.name,getFile:async()=>f}));S.sourceName=(entries[0]?.rel||'').split('/')[0]}
+  const append=IS_IOS||(IS_TOUCH&&!window.showDirectoryPicker)||!Out.supported;
+  if(append){const files=await pickFiles(IS_IOS||IS_TOUCH?{accept:'image/*,video/*,.heic,.heif'}:{dir:true});if(!files||!files.length)return;
+   const have=new Set(itemsAll().map(i=>i.key)),fresh=files.filter(f=>(IMG_RE.test(f.name)||VID_RE.test(f.name))&&!have.has(fkey(f.webkitRelativePath||f.name,f.size)));
+   if(!fresh.length){toast('Diese Fotos sind schon in deiner Fotokiste.');return}
+   return this.addEntries(fresh.map(f=>({name:f.name,rel:f.webkitRelativePath||f.name,getFile:async()=>f})),'append')}
+  let dir;try{dir=await showDirectoryPicker({id:'fotokiste-quelle',mode:'read',startIn:'pictures'})}catch(e){return}
+  Store.put('state',dir,'dirHandle');return this.openDir(dir)},
+ async openDir(dir){
+  const entries=[];const ctl=Progress.show('Ordner wird durchsucht');let n=0;
+  const walk=async(d,pre)=>{for await(const[name,h]of d.entries()){if(ctl.cancel)return;if(name.startsWith('.')||/^(\$RECYCLE\.BIN|@eaDir|System Volume Information)$/i.test(name))continue;
+    if(h.kind==='directory')await walk(h,pre+name+'/');else if(IMG_RE.test(name)||VID_RE.test(name)){entries.push({name,rel:pre+name,getFile:()=>h.getFile()});if(++n%200===0)Progress.set(0,1,`${n} Dateien gefunden …`)}}};
+  await walk(dir,'');S.sourceName=dir.name;Progress.hide();if(ctl.cancel)return;
   if(!entries.length){toast('In diesem Ordner wurden keine Fotos oder Videos gefunden.');return}
-  if(S.analysed.size&&!await ask('Ein neuer Ordner ersetzt die bisherige Sortierung in dieser Sitzung. Fotobuch-Entwürfe mit Fotos aus dem alten Ordner verlieren ihre Bilder. Deine Behalten-Entscheidungen bleiben gespeichert. Weiter?'))return;
-  S.items.forEach(i=>{i.thumb&&URL.revokeObjectURL(i.thumb);i.vurl&&URL.revokeObjectURL(i.vurl)});
-  S.items=entries.map(makeItem);S.analysed=new Set();this.current=[];
+  if(S.analysed.size&&S.dirName&&S.dirName!==dir.name&&!await ask('Ein anderer Ordner ersetzt die bisherige Sortierung. Deine Behalten-Entscheidungen bleiben gespeichert. Weiter?'))return;
+  S.dirName=dir.name;return this.addEntries(entries,'replace')},
+ async addEntries(entries,mode){
+  const fresh=entries.map(makeItem);
+  if(mode==='replace'){S.items.forEach(i=>{i.thumb&&URL.revokeObjectURL(i.thumb);i.vurl&&URL.revokeObjectURL(i.vurl)});S.items=fresh;S.analysed=new Set();this.current=[]}
+  else S.items=S.items.concat(fresh);
   const ctl=Progress.show('Aufnahmedaten werden gelesen');
-  await pool(S.items,8,readMeta,(d,t)=>Progress.set(d,t,`${d} von ${t} Dateien`),ctl);Progress.hide();
-  $('#so-src-name').textContent=`Ordner: ${S.sourceName} · ${S.items.length} Dateien`;
+  await pool(fresh,8,readMeta,(d,t)=>Progress.set(d,t,`${d} von ${t} Dateien`),ctl);
+  if(mode==='append'){Progress.set(0,1,'Fotos werden in deiner Fotokiste abgelegt …');const n=await libAdd(fresh,'sort',(d,t)=>Progress.set(d,t,`${d} von ${t} Fotos in deiner Fotokiste abgelegt`));if(n<fresh.length&&Store.ok)toast(`${fresh.length-n} Fotos passten nicht mehr in den Speicher und sind nur für diese Sitzung da.`,7000)}
+  Progress.hide();
+  if(mode==='append')S.sourceName='Deine Fotokiste';
+  $('#so-src-name').textContent=`${S.sourceName} · ${S.items.length} Dateien`;
+  updateLibPanel();saveSession();
   this.showYears()},
  showYears(){
   const cnt={},nod={i:0,v:0};
@@ -800,7 +816,7 @@ const Sort={entries:[],strength:'mittel',tab:'keep',selYears:new Set(),current:[
   list.forEach(i=>{if(i.analysed||i.unreadable)S.analysed.add(i)});
   this.current=list.filter(i=>S.analysed.has(i));
   if(ctl.cancel)toast('Abgebrochen. Die bereits angesehenen Fotos sind sortiert.');
-  this.classify();this.computeTrips();this.tab='keep';this.limit=600;
+  this.classify();this.computeTrips();this.tab='keep';this.limit=600;saveSession();
   $('#so-years').hidden=true;$('#so-review').hidden=false;this.render();$('#so-review').scrollIntoView({behavior:'smooth'})},
  classify(){
   const imgs=this.current.filter(i=>i.type==='image');
@@ -971,7 +987,7 @@ const Edit={cur:null,sel:new Set(),base:null,small:null,p:neutralEdit(),raf:0,in
    const s=await renderItem(it,150,null);this.small=s.getContext('2d').getImageData(0,0,s.width,s.height);
    const cv=$('#ed-canvas');cv.width=c.width;cv.height=c.height;this.draw(false);this.renderLooks()}catch(e){toast('Dieses Foto kann nicht geöffnet werden.')}},
  syncControls(){$$('#ed-sliders input').forEach(i=>{i.value=this.p[i.dataset.k]||0;i.nextElementSibling.textContent=(+i.value).toFixed(i.step<1?2:0)});$('#ed-auto').checked=!!this.p.auto;$('#ed-bw').checked=!!this.p.bw},
- changed(){this.syncControls();if(this.cur)this.cur.edit={...this.p};cancelAnimationFrame(this.raf);this.raf=requestAnimationFrame(()=>{this.draw(false);this.renderTray();$$('#ed-looks .look').forEach(l=>l.classList.toggle('on',l.dataset.n===this.p.look))})},
+ changed(){saveSession();this.syncControls();if(this.cur)this.cur.edit={...this.p};cancelAnimationFrame(this.raf);this.raf=requestAnimationFrame(()=>{this.draw(false);this.renderTray();$$('#ed-looks .look').forEach(l=>l.classList.toggle('on',l.dataset.n===this.p.look))})},
  draw(orig){if(!this.base)return;const cv=$('#ed-canvas'),x=cv.getContext('2d');const id=new ImageData(new Uint8ClampedArray(this.base.data),this.base.width,this.base.height);if(!orig){applyEdit(id,this.p,this.cur.auto);this.edited=id}x.putImageData(id,0,0);if(!orig&&this.split!=null)this.drawSplit()},
  drawSplit(){if(!this.base||!this.edited)return;const cv=$('#ed-canvas'),x=cv.getContext('2d'),W=cv.width,H=cv.height,sx=Math.round(W*this.split);x.putImageData(this.edited,0,0);x.putImageData(this.base,0,0,0,0,sx,H);
   x.save();x.fillStyle='#fff';x.fillRect(sx-1.5,0,3,H);x.beginPath();x.arc(sx,H/2,Math.max(14,W*.022),0,Math.PI*2);x.fill();x.fillStyle='#2f5d62';x.font=`bold ${Math.max(12,W*.018)}px system-ui`;x.textAlign='center';x.textBaseline='middle';x.fillText('‹ ›',sx,H/2);
@@ -1068,7 +1084,7 @@ const Book={b:{format:'q30',margin:12,gap:4,bg:'#ffffff',style:'',font:'serif',s
  geo(rects,W,H,m,g,txt,flip){const x0=m-g/2,y0=m-g/2,cw=W-2*m+g,ch=H-2*m+g-txt;
   return rects.map(([x,y,w,h])=>{if(flip)x=1-x-w;return{x:x0+x*cw+g/2,y:y0+y*ch+g/2,w:w*cw-g,h:h*ch-g}})},
  render(){
-  if(!this.inited)return;const f=BOOK_FORMATS[this.b.format],s=this.sp(),stage=$('#bk-stage');
+  if(!this.inited)return;saveSession();const f=BOOK_FORMATS[this.b.format],s=this.sp(),stage=$('#bk-stage');
   const maxW=Math.max(300,stage.clientWidth-40),maxH=Math.min(window.innerHeight*.62,640);
   const k=Math.min(maxW/(2*f.w),maxH/f.h);const PW=f.w*k,PH=f.h*k,m=this.b.margin*k,g=this.b.gap*k,band=PH*.11;
   $('#bk-pos').textContent=`Doppelseite ${this.cur+1} von ${this.b.spreads.length}`;
@@ -1216,7 +1232,7 @@ const Story={cur:null,o:{size:'10x15',quer:false,font:'klassisch',paper:'#fbf8f2
   previewURL(it,1600).then(u=>{const im=new Image();im.onload=()=>{if(this.cur===it){this.img=im;this.changed()}};im.src=u});this.changed()},
  syncChips(){$$('#st-paper .chip').forEach(x=>x.classList.toggle('on',x.dataset.p===this.o.paper));$$('#st-layout .chip').forEach(x=>x.classList.toggle('on',x.dataset.l===(this.o.layout||'unten')));$$('#st-deco .chip').forEach(x=>x.classList.toggle('on',x.dataset.d===(this.o.deco||'')))},
  dims(){const s=STORY_SIZES[this.o.size];return this.o.quer&&!s.inst?{w:s.h,h:s.w,inst:s.inst}:{w:s.w,h:s.h,inst:s.inst}},
- changed(){if(!this.cur)return;if(this.o.text||this.cur.story)this.cur.story={...this.o};
+ changed(){if(!this.cur)return;saveSession();if(this.o.text||this.cur.story)this.cur.story={...this.o};
   $('#st-hoch').classList.toggle('on',!this.o.quer);$('#st-quer').classList.toggle('on',this.o.quer);
   const d=this.dims(),c=$('#st-canvas'),H=560,W=H*d.w/d.h;c.width=Math.round(W*2);c.height=Math.round(H*2);c.style.width=W+'px';c.style.height=H+'px';
   const r=drawStory(c.getContext('2d'),c.width,c.height,this.img||null,this.o,d.inst);
@@ -1315,7 +1331,7 @@ const Movie={clips:[],sel:null,size:'quer',trans:'blende',look:'',tstyle:'hell',
  addClip(it,dur=3.5){if(!it)return;const c={kind:'video',id:it.id,start:0,dur:Math.min(dur,Math.max(.5,it.duration))};this.clips.push(c);this.sel=c;this.renderTL();
   findBest(it,c.dur).then(s=>{c.start=s;if(this.sel===c)this.renderTL()})},
  total(){return this.clips.reduce((a,c)=>a+c.dur,0)},
- renderTL(){const tl=$('#mv-timeline');$('#mv-len').textContent=this.clips.length?`${this.clips.length} Teile · ${this.total().toFixed(1)} Sekunden`:'';
+ renderTL(){saveSession();const tl=$('#mv-timeline');$('#mv-len').textContent=this.clips.length?`${this.clips.length} Teile · ${this.total().toFixed(1)} Sekunden`:'';
   tl.innerHTML=this.clips.length?this.clips.map((c,k)=>{if(c.kind==='title')return`<div class="clip ${c===this.sel?'sel':''}" data-k="${k}"><div class="ti">Aa</div><div class="meta">Titel · ${c.dur} s</div></div>`;
    const it=Lib.byId(c.id);return`<div class="clip ${c===this.sel?'sel':''}" data-k="${k}"><img src="${it?it.thumb:''}" alt=""><div class="meta">${it?`${it.date.getDate()}. ${MONTHS[it.date.getMonth()].slice(0,3)}`:''} · ${c.dur} s</div></div>`}).join(''):'<div class="muted small" style="padding:30px">Hier entsteht dein Film. Lass ihn automatisch zusammenstellen oder doppelklicke unten auf Videos.</div>';
   this.renderEditor()},
@@ -1388,6 +1404,126 @@ async function findBest(it,dur){it.best=it.best||{};if(it.best[dur]!=null)return
   return it.best[dur]=Math.min(best*step,Math.max(0,it.duration-dur))}catch(e){return it.best[dur]=0}}
 Views.movie=Movie;
 
+/* ================= Gedächtnis: Fotos, Analyse und Arbeit bleiben auf dem Gerät gespeichert ================= */
+const Store={db:null,ok:false,
+ async open(){if(this.db)return this.db;
+  try{this.db=await new Promise((res,rej)=>{const r=indexedDB.open('fotokiste',1);
+    r.onupgradeneeded=()=>{const d=r.result;d.createObjectStore('files',{keyPath:'key'});d.createObjectStore('meta',{keyPath:'key'});d.createObjectStore('state')};
+    r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);r.onblocked=()=>rej(new Error('blockiert'))});this.ok=true}
+  catch(e){this.ok=false;console.warn('Kein Gerätespeicher verfügbar',e)}return this.db},
+ tx(store,mode,fn){return new Promise((res,rej)=>{const t=this.db.transaction(store,mode),r=fn(t.objectStore(store));let out;if(r)r.onsuccess=()=>{out=r.result};t.oncomplete=()=>res(out);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)})},
+ async get(store,key){if(!this.ok)return null;try{return await this.tx(store,'readonly',s=>s.get(key))}catch(e){return null}},
+ async put(store,val,key){if(!this.ok)return false;try{await this.tx(store,'readwrite',s=>key===undefined?s.put(val):s.put(val,key));return true}
+  catch(e){if(e&&/Quota/i.test(e.name||''))this.full();else console.warn(e);return false}},
+ async del(store,keys){if(!this.ok)return;try{await this.tx(store,'readwrite',s=>{[].concat(keys).forEach(k=>s.delete(k))})}catch(e){}},
+ async all(store){if(!this.ok)return[];try{return(await this.tx(store,'readonly',s=>s.getAll()))||[]}catch(e){return[]}},
+ async keys(store){if(!this.ok)return[];try{return(await this.tx(store,'readonly',s=>s.getAllKeys()))||[]}catch(e){return[]}},
+ async clear(store){if(!this.ok)return;try{await this.tx(store,'readwrite',s=>s.clear())}catch(e){}},
+ full(){if(this._warned)return;this._warned=true;toast('Der Speicher auf diesem Gerät ist voll. Weitere Fotos sind nur für diese Sitzung da. Entferne Aussortiertes, um Platz zu schaffen.',8000)}};
+
+/* --- Analyse-Ergebnisse merken --- */
+const META_KEYS=['type','t','dateSure','isShot','isDoc','chat','isHeic','ar','hash','lap','mean','std','sat','auto','score','duration','vw','vh','gps','size','lastMod','unreadable'];
+function cacheSave(item){if(!item.key||!Store.ok)return;const r={key:item.key};META_KEYS.forEach(k=>{if(item[k]!==undefined)r[k]=item[k]});r.make=(item.exif&&item.exif.make)||null;if(item.thumbBlob)r.thumbBlob=item.thumbBlob;return Store.put('meta',r)}
+function applyMeta(item,r){META_KEYS.forEach(k=>{if(r[k]!==undefined)item[k]=r[k]});if(r.t)item.date=new Date(r.t);item.exif={make:r.make,gps:r.gps};if(r.gps)item.gps=r.gps;
+ if(r.thumbBlob&&!item.thumb){item.thumbBlob=r.thumbBlob;item.thumb=URL.createObjectURL(r.thumbBlob)}item.analysed=!r.unreadable&&!!r.thumbBlob&&(item.type==='video'?r.duration!==undefined:r.hash!==undefined)}
+const _readMeta=readMeta,_analyseImage=analyseImage,_analyseVideo=analyseVideo;
+readMeta=async item=>{
+ if(Store.ok&&!item.key){try{const f=await item.getFile();item.key=fkey(item.rel,f.size);const r=await Store.get('meta',item.key);if(r&&r.t){applyMeta(item,r);item.size=f.size;item.lastMod=f.lastModified;return}}catch(e){}}
+ await _readMeta(item);cacheSave(item)};
+analyseImage=async item=>{if(item.analysed)return;await _analyseImage(item);if(item.analysed||item.unreadable)cacheSave(item)};
+analyseVideo=async item=>{if(item.analysed)return;await _analyseVideo(item);if(item.analysed||item.unreadable)cacheSave(item)};
+
+/* --- Fotos selbst in der Fotokiste ablegen (wenn sie nicht aus einem Ordner kommen) --- */
+async function libAdd(items,source,onProgress){
+ if(!Store.ok||!items.length)return 0;
+ try{if(navigator.storage&&navigator.storage.persist)await navigator.storage.persist()}catch(e){}
+ let n=0;for(const it of items){if(!it.key)continue;const f=await it.getFile();
+  if(!(await Store.put('files',{key:it.key,name:it.name,rel:it.rel,source,file:f})))break;
+  it.inLib=true;n++;onProgress&&n%10===0&&onProgress(n,items.length)}
+ return n}
+async function libRemove(items){const keys=items.filter(i=>i.inLib).map(i=>i.key);if(!keys.length)return;await Store.del('files',keys);await Store.del('meta',keys)}
+
+/* --- Arbeit in den Studios merken --- */
+let saveT=0;
+function saveSession(){clearTimeout(saveT);saveT=setTimeout(saveNow,400)}
+function saveNow(){if(!Store.ok)return;
+ const all=itemsAll(),key=new Map(all.map(i=>[i.id,i.key]));
+ const edits={},stories={};all.forEach(i=>{if(!i.key)return;if(!isNeutral(i.edit))edits[i.key]=i.edit;if(i.story&&i.story.text)stories[i.key]=i.story});
+ const book=JSON.parse(JSON.stringify(Book.b,(k,v)=>k==='id'&&typeof v==='number'?(key.get(v)||null):v));
+ const movie={size:Movie.size,trans:Movie.trans,look:Movie.look,tstyle:Movie.tstyle,mvol:Movie.mvol,cvol:Movie.cvol,
+  clips:Movie.clips.map(c=>c.kind==='video'?{kind:'video',key:key.get(c.id)||null,start:c.start,dur:c.dur}:{...c})};
+ return Store.put('state',{v:1,when:Date.now(),years:[...Sort.selYears],strength:Sort.strength,dir:S.dirName||null,edits,stories,book,movie,looks:Edit.imported||[]},'session')}
+
+function restoreWork(st){
+ const all=itemsAll(),byKey=new Map(all.map(i=>[i.key,i]));
+ for(const[k,e]of Object.entries(st.edits||{})){const it=byKey.get(k);if(it)it.edit=e}
+ for(const[k,s]of Object.entries(st.stories||{})){const it=byKey.get(k);if(it)it.story=s}
+ if(st.looks&&st.looks.length)Edit.imported=st.looks;
+ if(st.book&&st.book.spreads&&st.book.spreads.length){
+  const b=JSON.parse(JSON.stringify(st.book,(k,v)=>k==='id'&&typeof v==='string'?(byKey.get(v)?byKey.get(v).id:null):v));
+  if(JSON.stringify(b).includes('"id":')){Book.b=Object.assign(Book.b,b)}}
+ if(st.movie){const m=st.movie;['size','trans','look','tstyle','mvol','cvol'].forEach(k=>{if(m[k]!=null)Movie[k]=m[k]});
+  Movie.clips=(m.clips||[]).map(c=>c.kind==='video'?(byKey.get(c.key)?{kind:'video',id:byKey.get(c.key).id,start:c.start,dur:c.dur}:null):c).filter(Boolean)}
+ if(st.strength){Sort.strength=st.strength;$$('#so-strength .chip').forEach(b=>b.classList.toggle('on',b.dataset.s===st.strength))}}
+
+/* Zeigt die zuletzt sortierten Jahre wieder an */
+function restoreSort(st){
+ if(!S.items.length)return false;
+ Sort.showYears();
+ const ys=(st&&st.years)||[];if(!ys.length)return false;
+ Sort.selYears=new Set(ys.map(String));$$('#so-year-chips .chip').forEach(c=>c.classList.toggle('on',Sort.selYears.has(c.dataset.y)));
+ const list=S.items.filter(i=>Sort.inSel(i)&&(i.analysed||i.unreadable));if(!list.length)return false;
+ list.forEach(i=>S.analysed.add(i));Sort.current=list;Sort.classify();Sort.computeTrips();Sort.tab='keep';Sort.limit=600;
+ $('#so-years').hidden=true;$('#so-review').hidden=false;Sort.render();return true}
+
+/* --- Übersicht „Deine Fotokiste“ --- */
+async function updateLibPanel(){
+ const el=$('#so-lib');if(!el)return;
+ const lib=itemsAll().filter(i=>i.inLib),imgs=lib.filter(i=>i.type==='image').length,vids=lib.length-imgs;
+ let used='';try{if(navigator.storage&&navigator.storage.estimate){const e=await navigator.storage.estimate();if(e.usage)used=` · belegt ${(e.usage/1e9).toFixed(e.usage>1e9?1:2).replace('.',',')} GB auf diesem Gerät`}}catch(e){}
+ const dir=Store.dirHandle&&!S.items.length?`<div class="row" style="margin-top:10px"><button class="btn primary" id="so-reopen">Ordner „${esc(Store.dirHandle.name)}“ wieder öffnen</button><span class="small muted">Deine Analyse ist gespeichert, das Wiederöffnen geht schnell.</span></div>`:'';
+ el.innerHTML=(lib.length?`<div class="hint"><b>In deiner Fotokiste:</b> ${imgs.toLocaleString('de-DE')} Fotos${vids?` und ${vids} Videos`:''}${used}. Sie bleiben gespeichert, bis du sie entfernst.
+  <div class="row" style="margin-top:8px"><button class="btn sm" id="so-lib-out">Aussortierte entfernen</button><button class="btn sm" id="so-lib-clear">Alles aus der Fotokiste löschen</button></div></div>`:'')+dir+
+  (!Store.ok?'<div class="hint small">In dieser Ansicht kann die Fotokiste nichts dauerhaft speichern. Nutze die installierte App oder die Datei Fotokiste.html, dann bleibt alles erhalten.</div>':'');
+ $('#so-pick-btn').textContent=lib.length?'Weitere Fotos hinzufügen':(IS_IOS||IS_TOUCH?'Fotos aus der Mediathek wählen':'Fotoordner wählen');
+ const ro=$('#so-reopen');if(ro)ro.onclick=async()=>{try{const p=await Store.dirHandle.requestPermission({mode:'read'});if(p!=='granted'){toast('Ohne deine Erlaubnis kann die Fotokiste den Ordner nicht lesen.');return}
+  await Sort.openDir(Store.dirHandle);const st=await Store.get('state','session');restoreWork(st||{});restoreSort(st)}catch(e){toast('Der Ordner ließ sich nicht öffnen. Wähle ihn bitte neu.');console.warn(e)}};
+ const bo=$('#so-lib-out');if(bo)bo.onclick=async()=>{const out=S.items.filter(i=>i.inLib&&S.analysed.has(i)&&!i.keep&&i.type==='image');
+  if(!out.length){toast('Gerade ist nichts aussortiert. Sortiere zuerst ein Jahr.');return}
+  if(!await ask(`${out.length} aussortierte Fotos aus der Fotokiste entfernen? Die Originale in deiner Mediathek bleiben unverändert.`,'Entfernen'))return;
+  await libRemove(out);const gone=new Set(out);S.items=S.items.filter(i=>!gone.has(i));Sort.current=Sort.current.filter(i=>!gone.has(i));out.forEach(i=>S.analysed.delete(i));
+  Sort.classify();Sort.render();updateLibPanel();saveSession();toast(`${out.length} Fotos entfernt.`)};
+ const bc=$('#so-lib-clear');if(bc)bc.onclick=async()=>{if(!await ask('Alle Fotos, die Analyse und deine Arbeit in den Studios aus der Fotokiste löschen? Die Originale in deiner Mediathek bleiben unverändert.','Alles löschen'))return;
+  await Store.clear('files');await Store.clear('meta');await Store.clear('state');try{Object.keys(localStorage).filter(k=>k.startsWith('fk:')).forEach(k=>localStorage.removeItem(k))}catch(e){}location.reload()}}
+
+/* --- Beim Start alles wiederherstellen --- */
+async function bootStore(){
+ await Store.open();if(!Store.ok){updateLibPanel();return}
+ const st=(await Store.get('state','session'))||{};
+ Store.dirHandle=await Store.get('state','dirHandle');
+ const oh=await Store.get('state','outHandle');if(oh&&Out.supported){Out.saved=oh;$('#target-pill').innerHTML=`Speichert in: <b>${esc(oh.name)}</b>`}
+ const files=await Store.all('files');
+ if(files.length){
+  const ctl=Progress.show('Deine Fotokiste wird geöffnet',false);
+  const metas=new Map((await Store.all('meta')).map(r=>[r.key,r]));
+  for(const rec of files){const it=makeItem({name:rec.name,rel:rec.rel,getFile:async()=>rec.file});it.key=rec.key;it.inLib=true;
+   const m=metas.get(rec.key);if(m)applyMeta(it,m);
+   if(rec.source==='own-image'){it.own=true;it.keep=true;if(it.analysed)S.ownImages.push(it)}
+   else if(rec.source==='own-video'){it.own=true;it.keep=true;if(it.analysed)S.ownVideos.push(it)}
+   else S.items.push(it)}
+  const miss=S.items.filter(i=>i.t===undefined);if(miss.length)await pool(miss,6,readMeta,(d,t)=>Progress.set(d,t),ctl);
+  Progress.hide();S.sourceName='Deine Fotokiste';$('#so-src-name').textContent=`${S.sourceName} · ${S.items.length} Dateien`}
+ restoreWork(st);
+ const shown=restoreSort(st);
+ updateLibPanel();
+ const n=itemsAll().length;
+ if(n)$('#browser-hint').insertAdjacentHTML('afterbegin',`<div class="hint"><b>Willkommen zurück.</b> ${n.toLocaleString('de-DE')} Fotos und Videos sind noch in deiner Fotokiste${shown?', deine Sortierung ist geöffnet':''}. <a href="#sort" onclick="show('sort');return false">Weiter sortieren</a></div>`);
+ else if(Store.dirHandle)$('#browser-hint').insertAdjacentHTML('afterbegin',`<div class="hint">Zuletzt hast du den Ordner „${esc(Store.dirHandle.name)}“ sortiert. <a href="#sort" onclick="show('sort');return false">Wieder öffnen</a></div>`);
+ const v=document.querySelector('.view:not([hidden])');if(v&&Views[v.id.slice(5)]&&Views[v.id.slice(5)].onShow&&v.id!=='view-sort')Views[v.id.slice(5)].onShow();
+ setInterval(()=>saveNow(),20000);
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')saveNow()});
+ window.addEventListener('pagehide',()=>saveNow())}
+
 /* ================= Start ================= */
 Views.start={onShow(){}};
 (function(){
@@ -1404,6 +1540,7 @@ Views.start={onShow(){}};
   !Out.supported?'<div class="hint">Dein Browser kann nicht direkt in Ordner speichern. Das geht trotzdem, die Ergebnisse kommen dann als ZIP-Download. Am bequemsten ist es in Chrome oder Edge.</div>':'';
  window.addEventListener('beforeunload',e=>{if(S.analysed.size||S.ownImages.length){e.preventDefault();e.returnValue=''}});
  const h=location.hash.slice(1);show(Views[h]?h:'start');
+ bootStore();
 })();
 
 
